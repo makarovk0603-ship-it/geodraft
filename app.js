@@ -123,6 +123,8 @@
         const el = $('status-msg');
         el.textContent = msg || '';
         el.style.color = kind === 'error' ? '#ff8a8a' : kind === 'ok' ? '#8ce0a1' : '';
+        const sb = $('sb-info');
+        if (sb) { sb.textContent = msg || 'Готово'; sb.style.color = kind === 'error' ? '#ff9c9c' : kind === 'ok' ? '#8ce0a1' : ''; }
     }
 
     function promptText(t) {
@@ -166,22 +168,26 @@
         const y0 = Math.floor(br.y / step) * step, y1 = Math.ceil(tl.y / step) * step;
         const lines = Math.min(4000, Math.floor((x1 - x0) / step) + 1);
         ctx.lineWidth = 1;
+        const minorColor = 'rgba(168,180,196,0.055)';
+        const majorColor = 'rgba(168,180,196,0.13)';
         for (let i = 0; i < lines; i++) {
             const x = x0 + i * step;
             const sx = toScreen(x, 0)[0];
-            ctx.strokeStyle = i % 5 === 0 ? 'rgba(120,150,190,0.16)' : 'rgba(120,150,190,0.065)';
+            ctx.strokeStyle = i % 5 === 0 ? majorColor : minorColor;
             ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke();
         }
         const ylines = Math.min(4000, Math.floor((y1 - y0) / step) + 1);
         for (let i = 0; i < ylines; i++) {
             const y = y0 + i * step;
             const sy = toScreen(0, y)[1];
-            ctx.strokeStyle = i % 5 === 0 ? 'rgba(120,150,190,0.16)' : 'rgba(120,150,190,0.065)';
+            ctx.strokeStyle = i % 5 === 0 ? majorColor : minorColor;
             ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(w, sy); ctx.stroke();
         }
         const o = toScreen(0, 0);
-        ctx.strokeStyle = 'rgba(120,160,210,0.28)';
-        ctx.beginPath(); ctx.moveTo(o[0], 0); ctx.lineTo(o[0], h); ctx.moveTo(0, o[1]); ctx.lineTo(w, o[1]); ctx.stroke();
+        ctx.strokeStyle = 'rgba(232,92,92,0.5)';
+        ctx.beginPath(); ctx.moveTo(0, o[1]); ctx.lineTo(w, o[1]); ctx.stroke();
+        ctx.strokeStyle = 'rgba(86,205,124,0.5)';
+        ctx.beginPath(); ctx.moveTo(o[0], 0); ctx.lineTo(o[0], h); ctx.stroke();
     }
 
     function strokePoly(pts, color, lw, dash) {
@@ -253,7 +259,7 @@
     function drawEntity(e) {
         if (!isVisible(e)) return;
         const sel = state.selected.has(e.id);
-        const color = sel ? '#ffffff' : colorOf(e);
+        const color = sel ? '#8fd0ff' : colorOf(e);
         const lw = layerOf(e.layer).lineWeight || 1;
         let pls;
         try {
@@ -275,7 +281,7 @@
     function draw() {
         const w = canvas.clientWidth, h = canvas.clientHeight;
         ctx.clearRect(0, 0, w, h);
-        ctx.fillStyle = '#0f1218';
+        ctx.fillStyle = '#1f2329';
         ctx.fillRect(0, 0, w, h);
         drawGrid();
         const list = state.doc.entities.slice();
@@ -290,21 +296,19 @@
         if (!m) return;
         const w = canvas.clientWidth, h = canvas.clientHeight;
         ctx.save();
-        ctx.strokeStyle = 'rgba(200,220,255,0.55)';
+        ctx.strokeStyle = 'rgba(236,240,245,0.55)';
         ctx.lineWidth = 1;
-        ctx.setLineDash([3, 3]);
         ctx.beginPath();
         ctx.moveTo(m.sx, 0); ctx.lineTo(m.sx, h);
         ctx.moveTo(0, m.sy); ctx.lineTo(w, m.sy);
         ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.strokeStyle = '#6cc6ff';
+        ctx.strokeStyle = '#4aa3ff';
         ctx.beginPath();
-        ctx.arc(m.sx, m.sy, 5, 0, Math.PI * 2);
+        ctx.rect(m.sx - 5, m.sy - 5, 10, 10);
         ctx.stroke();
         if (state.snap && m.snap) {
             const p = toScreen(m.snap.x, m.snap.y);
-            ctx.strokeStyle = '#ffd166';
+            ctx.strokeStyle = '#ffb648';
             ctx.beginPath();
             ctx.arc(p[0], p[1], 9, 0, Math.PI * 2);
             ctx.stroke();
@@ -381,14 +385,14 @@
         }
         if (!obj) return;
         ctx.save();
-        ctx.strokeStyle = '#5fd4ff';
+        ctx.strokeStyle = '#4aa3ff';
         ctx.lineWidth = 1;
         ctx.setLineDash([6, 5]);
         const polylines = previewPolylines(obj);
         for (const pl of polylines) {
             if (pl.length < 2) continue;
             const sp = pl.map(p => toScreen(p[0], p[1]));
-            strokePoly(sp, '#5fd4ff', 1, [6, 5]);
+            strokePoly(sp, '#4aa3ff', 1, [6, 5]);
         }
         const pts = previewPoints(obj);
         const seen = new Set();
@@ -399,7 +403,7 @@
             const sp = toScreen(p[0], p[1]);
             ctx.beginPath();
             ctx.arc(sp[0], sp[1], 4, 0, Math.PI * 2);
-            ctx.fillStyle = '#5fd4ff';
+            ctx.fillStyle = '#4aa3ff';
             ctx.fill();
         }
         // текущий "резиновый" сегмент до курсора
@@ -408,7 +412,7 @@
             const last = all[all.length - 1];
             const sp = toScreen(last[0], last[1]);
             const m = state.mouse;
-            strokePoly([sp, [m.sx, m.sy]], '#5fd4ff', 1, [4, 4]);
+            strokePoly([sp, [m.sx, m.sy]], '#4aa3ff', 1, [4, 4]);
         }
         ctx.restore();
     }
@@ -629,16 +633,28 @@
             }
         });
         if (!cmd) { setRunning(false); return; }
-
+        refreshControls();
         const st = { step: 0 };
         let currentPrompt = null;
         let promptIndex = 0;
         const self = state;
 
         function currentPromptSpec() {
-            if (!cmd.prompts || !cmd.prompts.length) return null;
-            const fn = cmd.prompts[promptIndex % cmd.prompts.length];
-            return typeof fn === 'function' ? fn(promptIndex, ctl) : fn;
+            let text = '';
+            if (cmd.prompts && cmd.prompts.length) {
+                const fn = cmd.prompts[promptIndex % cmd.prompts.length];
+                const v = typeof fn === 'function' ? fn(promptIndex, ctl) : fn;
+                if (typeof v === 'string') text = v;
+                else if (v && typeof v === 'object') return Object.assign({ kind: 'string' }, v, { text: v.text || '' });
+            }
+            let spec = null;
+            if (typeof cmd.next === 'function') {
+                try { spec = cmd.next(st); } catch (err) { spec = null; }
+            }
+            if (!spec || typeof spec !== 'object') spec = { kind: 'string' };
+            if (!spec.kind) spec.kind = 'string';
+            if (!spec.text) spec.text = text;
+            return spec;
         }
 
         const ctl = {
@@ -664,6 +680,7 @@
                 if (st.done) { finish(); return true; }
                 promptIndex = promptIndex + 1;
                 updatePrompt();
+                refreshControls();
                 state.preview = null;
                 draw();
                 return true;
@@ -751,6 +768,7 @@
             state.preview = null;
             promptText('Команда:');
             syncUI();
+            refreshControls();
             draw();
         }
 
@@ -1120,6 +1138,7 @@
         syncSelectionUI();
         syncPreset();
         $('file-name').textContent = state.fileName;
+        if ($('file-doc-title')) $('file-doc-title').textContent = state.fileName;
         $('obj-total').textContent = String(state.doc.entities.length);
         $('units').value = state.doc.units || 'мм';
     }
@@ -1152,7 +1171,10 @@
             submitCommandLine();
         });
         $('cmd-input').addEventListener('keydown', function (ev) {
-            if (ev.key === 'Enter') ev.preventDefault();
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                submitCommandLine();
+            }
         });
         $('units').addEventListener('change', function () {
             state.doc.units = $('units').value;
@@ -1195,12 +1217,16 @@
             const btn = $(id);
             if (!btn) continue;
             btn.title = toolMap[id][1] + ' — ' + toolMap[id][2];
+        }
+        document.querySelectorAll('[data-cmd]').forEach(function (btn) {
+            const cmdName = btn.getAttribute('data-cmd');
+            if (!btn.title) btn.title = cmdName;
             btn.addEventListener('click', function () {
                 if (state.ctl && state.ctl.isActive) finishCommand();
-                $('cmd-input').value = toolMap[id][0];
+                $('cmd-input').value = cmdName;
                 submitCommandLine();
             });
-        }
+        });
 
         $('file-doc').addEventListener('change', function (ev) {
             const f = ev.target.files[0];
@@ -1222,6 +1248,27 @@
         syncUI();
         promptText('Команда:');
         $('cmd-input').focus();
+        refreshControls();
+    }
+
+    function refreshControls() {
+        const has = !!(state.ctl && state.ctl.isActive);
+        document.body.classList.toggle('cmd-active', has);
+        document.querySelectorAll('[data-cmd]').forEach(function (b) {
+            b.classList.toggle('active', has && state.cmdName && b.getAttribute('data-cmd') === state.cmdName);
+        });
+        const pr = has && state.ctl.currentPrompt ? state.ctl.currentPrompt() : null;
+        if (has) {
+            if (pr && pr.text) promptText(pr.text);
+            else if (pr && pr.kind === 'point') {
+                const texts = { a: 'Точка', b: 'Точка', c: 'Центр', r: 'Точка или радиус', o: 'Отступ', p: 'Точка', v: 'Значение', h: 'Высота', t: 'Текст' };
+                promptText(texts[pr.key] || 'Точка');
+            } else if (pr && pr.kind === 'number') promptText('Число');
+            else if (pr && pr.kind === 'string') promptText('Текст');
+            else promptText('Команда:');
+        } else {
+            promptText('Команда:');
+        }
     }
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

@@ -655,6 +655,14 @@
                         if (word === 'р' || word === 'радиус') { st.mode = 'r'; return { st: st, message: 'Режим: радиус' }; }
                         if (word === 'д' || word === 'диаметр') { st.mode = 'd'; return { st: st, message: 'Режим: диаметр' }; }
                     }
+                    if (st.step === 1 && typeof input === 'string' && /^[-+]?\d+(?:[.,]\d+)?$/.test(word)) {
+                        const r = st.mode === 'd' ? num(input, NaN) / 2 : num(input, NaN);
+                        if (!(r > 0)) return { error: 'Радиус должен быть положительным' };
+                        st.r = r;
+                        st.done = true;
+                        self._add(ctx.doc, { id: uid(), type: 'circle', c: [st.c.x, st.c.y], r: r });
+                        return { st: st, message: 'Окружность добавлена' };
+                    }
                     const v = evaluatePrompt(prompt.kind, input, ctx);
                     if (!v.ok) return { error: v.error };
                     if (st.step === 0) { st.c = v.value; st.step = 1; return { st: st }; }
