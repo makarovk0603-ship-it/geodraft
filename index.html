@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeoDraft — 2D CAD</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230d1016'/%3E%3Cpath d='M16 4l10 12-10 12L6 16z' fill='none' stroke='%234fb3ff' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css?v=7">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">◆</span>
+    <span>GeoDraft</span>
+    <span class="ver">2D CAD</span>
+  </div>
+  <div class="top-actions">
+    <button id="btn-new" class="btn">Новый</button>
+    <button id="btn-open" class="btn">Открыть</button>
+    <button id="btn-save" class="btn">Сохранить</button>
+    <button id="btn-dxf" class="btn">DXF</button>
+    <button id="btn-png" class="btn">PNG</button>
+    <span class="spacer"></span>
+    <button id="btn-undo" class="btn" title="Отменить (Ctrl+Z)">↶</button>
+    <button id="btn-redo" class="btn" title="Повторить (Ctrl+Shift+Z)">↷</button>
+    <button id="btn-zoom" class="btn" title="Показать весь чертёж">⤢</button>
+    <button id="btn-erase" class="btn danger" title="Удалить выбранное (Del)">Удалить</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <aside class="panel panel-left">
+    <section class="card">
+      <h3>Инструменты</h3>
+      <div class="tools">
+        <button id="t-line" class="tool"><b>L</b><span>Линия</span></button>
+        <button id="t-pline" class="tool"><b>PL</b><span>Полилиния</span></button>
+        <button id="t-rect" class="tool"><b>REC</b><span>Прямоугольник</span></button>
+        <button id="t-circle" class="tool"><b>C</b><span>Окружность</span></button>
+        <button id="t-arc" class="tool"><b>A</b><span>Дуга</span></button>
+        <button id="t-text" class="tool"><b>T</b><span>Текст</span></button>
+        <button id="t-dim" class="tool"><b>DIM</b><span>Размер</span></button>
+      </div>
+      <div class="toggles">
+        <button id="t-ortho" class="toggle" title="Ортогональная привязка (F8)">Орто <span class="kbd">F8</span></button>
+        <button id="t-snap" class="toggle active" title="Привязка к точкам (F9)">Привязка <span class="kbd">F9</span></button>
+      </div>
+      <p class="hint">Колесо — масштаб, средняя кнопка — панорама, ПКМ — завершить команду, Enter — следующая точка. Координаты вводятся как <code>X,Y</code> или <code>@dx,dy</code>.</p>
+    </section>
+
+    <section class="card">
+      <h3>Слои <span class="mini" id="file-name"></span></h3>
+      <div id="layer-list" class="layer-list"></div>
+      <div class="layer-actions">
+        <button id="layer-add" class="btn small">+ Слой</button>
+        <button id="layer-remove" class="btn small">Удалить</button>
+        <select id="units" class="mini-select">
+          <option value="мм">мм</option>
+          <option value="см">см</option>
+          <option value="м">м</option>
+          <option value="°">°</option>
+        </select>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>Объекты <span class="mini" id="obj-total"></span></h3>
+      <div id="object-list" class="object-list"></div>
+    </section>
+  </aside>
+
+  <section class="stage">
+    <canvas id="canvas"></canvas>
+    <div class="statusbar">
+      <span id="controls">X: —  Y: —</span>
+      <span class="coords" id="coords">0 ; 0</span>
+    </div>
+  </section>
+
+  <aside class="panel panel-right">
+    <section class="card">
+      <h3>Свойства</h3>
+      <div id="sel-count" class="muted">Ничего не выбрано</div>
+      <div id="props" class="props">Выберите объект</div>
+    </section>
+    <section class="card">
+      <h3>Проработано</h3>
+      <div id="preset" class="preset"></div>
+    </section>
+    <section class="card">
+      <h3>Команды</h3>
+      <ul class="cheat">
+        <li><code>L</code> линия, <code>PL</code> полилиния</li>
+        <li><code>REC</code> прямоугольник, <code>C</code> окружность, <code>A</code> дуга</li>
+        <li><code>T</code> текст, <code>DIM</code> размер</li>
+        <li><code>M</code> перенос, <code>CO</code> копия, <code>RO</code> поворот</li>
+        <li><code>SC</code> масштаб, <code>MI</code> зеркало, <code>OF</code> смещение</li>
+        <li><code>TR</code> обрезка, <code>EX</code> удлинение</li>
+        <li><code>E</code> удалить, <code>X</code> разбить, <code>J</code> соединить</li>
+        <li><code>BR</code> разрыв, <code>ME</code> измерить</li>
+        <li><code>U</code> отмена, <code>REDO</code> повтор, <code>Z</code> весь чертёж</li>
+      </ul>
+    </section>
+  </aside>
+</main>
+
+<footer class="commandbar">
+  <span id="cmd-prompt" class="prompt">Команда:</span>
+  <form id="cmd-form" class="cmd-form">
+    <input id="cmd-input" class="cmd-input" type="text" autocomplete="off" spellcheck="false" placeholder="Введите команду, точку X,Y или @dx,dy…">
+  </form>
+  <span id="status-msg" class="status-msg"></span>
+  <input id="file-doc" type="file" accept=".geod,.json" hidden>
+</footer>
+
+<script src="core.js?v=8"></script>
+<script src="app.js?v=8"></script>
+</body>
+</html>

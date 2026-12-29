@@ -1,0 +1,10 @@
+{
+  "name": "geodraft",
+  "version": "1.0.0",
+  "description": "GeoDraft — лёгкий 2D CAD-редактор в браузере, вдохновлённый AutoCAD",
+  "type": "module",
+  "scripts": {
+    "start": "python serve.py",
+    "test": "node tests/test.mjs"
+  }
+}
