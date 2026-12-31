@@ -571,6 +571,7 @@
                     if (!v.ok) return { error: v.error };
                     if (st.step === 0) {
                         st.a = { x: v.value.x, y: v.value.y };
+                        st.last = st.a;
                         pts.push(st.a);
                         st.step = 1;
                         return { st: st };
@@ -580,6 +581,7 @@
                     if (a && b && Number.isFinite(a.x) && Number.isFinite(b.x) && dist(a, b) > EPS) {
                         self._add(ctx.doc, { id: uid(), type: 'line', a: [a.x, a.y], b: [b.x, b.y] });
                         pts.push(b);
+                        st.last = b;
                     }
                     return { st: st };
                 }
@@ -589,6 +591,7 @@
         PLINE(doc, ctx) {
             const pts = [];
             const st = { step: 0, closed: false, justClosed: false };
+            st.pts = pts;
             const self = this;
             return {
                 prompts: [() => 'Первая точка', () => 'Следующая точка или [З]акрыть / [О]тменить', () => 'Первая точка'],
@@ -819,9 +822,50 @@
                     return { kind: 'point', key: 'b' };
                 },
                 async run(st, input, prompt) {
-                    const v = evaluatePrompt(prompt.kind, input, ctx);
+                    if (st.step === 0) {
+                        const v0 = evaluatePrompt('point', input, ctx);
+                        if (!v0.ok) return { error: v0.error };
+                        st.a = { x: v0.value.x, y: v0.value.y };
+                        st.step = 1;
+                        return { st: st };
+                    }
+                    if (kind === 'rotate') {
+                        let angDeg;
+                        if (input && typeof input === 'object' && Number.isFinite(input.x) && Number.isFinite(input.y)) {
+                            angDeg = deg(Math.atan2(input.y - st.a.y, input.x - st.a.x));
+                        } else {
+                            angDeg = num(input, NaN);
+                        }
+                        if (!Number.isFinite(angDeg)) return { error: 'Введите угол в градусах или укажите точку' };
+                        const ang = rad(angDeg);
+                        for (const o of objs) {
+                            const e = doc.entities.find(x => x.id === o.id);
+                            if (!e) continue;
+                            const r = rotateEntity(e, st.a, ang);
+                            applyReplace(e, r); replaceObject(o, r);
+                        }
+                        st.done = true;
+                        return { st: st, message: 'Повёрнуто: ' + objs.length };
+                    }
+                    if (kind === 'scale') {
+                        let k;
+                        if (input && typeof input === 'object' && Number.isFinite(input.x) && Number.isFinite(input.y)) {
+                            k = dist(st.a, input);
+                        } else {
+                            k = num(input, NaN);
+                        }
+                        if (!(k > 0)) return { error: 'Масштаб должен быть больше нуля' };
+                        for (const o of objs) {
+                            const e = doc.entities.find(x => x.id === o.id);
+                            if (!e) continue;
+                            const r = scaleEntity(e, st.a, k);
+                            applyReplace(e, r); replaceObject(o, r);
+                        }
+                        st.done = true;
+                        return { st: st, message: 'Масштабировано: ' + objs.length };
+                    }
+                    const v = evaluatePrompt('point', input, ctx);
                     if (!v.ok) return { error: v.error };
-                    if (st.step === 0) { st.a = v.value; st.step = 1; return { st: st }; }
                     if (kind === 'move') {
                         const dx = v.value.x - st.a.x, dy = v.value.y - st.a.y;
                         for (const o of objs) {
@@ -847,29 +891,6 @@
                         st.done = true;
                         if (ctx && ctx.emit) ctx.emit('select', copies);
                         return { st: st, message: 'Скопировано: ' + objs.length };
-                    }
-                    if (kind === 'rotate') {
-                        const ang = rad(num(input, 0));
-                        for (const o of objs) {
-                            const e = doc.entities.find(x => x.id === o.id);
-                            if (!e) continue;
-                            const r = rotateEntity(e, st.a, ang);
-                            applyReplace(e, r); replaceObject(o, r);
-                        }
-                        st.done = true;
-                        return { st: st, message: 'Повёрнуто: ' + objs.length };
-                    }
-                    if (kind === 'scale') {
-                        const k = num(input, NaN);
-                        if (!(k > 0)) return { error: 'Масштаб должен быть больше нуля' };
-                        for (const o of objs) {
-                            const e = doc.entities.find(x => x.id === o.id);
-                            if (!e) continue;
-                            const r = scaleEntity(e, st.a, k);
-                            applyReplace(e, r); replaceObject(o, r);
-                        }
-                        st.done = true;
-                        return { st: st, message: 'Масштабировано: ' + objs.length };
                     }
                     if (kind === 'mirror') {
                         if (dist(st.a, v.value) < EPS) { st.step = 1; return { error: 'Ось нулевой длины' }; }

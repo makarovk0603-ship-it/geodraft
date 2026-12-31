@@ -1,4 +1,4 @@
-/* GeoDraft — интерфейс редактора: холст, команды, слои, файлы. */
+﻿/* GeoDraft — интерфейс редактора: холст, команды, слои, файлы. */
 (function () {
     'use strict';
 
@@ -7,7 +7,7 @@
 
     const state = {
         doc: D.newDoc(),
-        view: { ox: 0, oy: 0, scale: 1 },
+        view: { ox: 0, oy: 0, scale: 1, cx: 0, cy: 0 },
         mouse: null,
         selected: new Set(),
         hoverPt: null,
@@ -17,6 +17,8 @@
         undoStack: [],
         redoStack: [],
         clipboard: null,
+        cmdHistory: [],
+        historyIndex: -1,
         fileName: 'чертёж.geod'
     };
 
@@ -92,7 +94,11 @@
     }
 
     function pushUndo() {
-        state.undoStack.push(snapshot());
+        pushUndoState(snapshot());
+    }
+
+    function pushUndoState(snap) {
+        state.undoStack.push(snap);
         if (state.undoStack.length > 80) state.undoStack.shift();
         state.redoStack.length = 0;
     }
@@ -146,6 +152,8 @@
         canvas.height = Math.max(1, Math.floor(h * dpr));
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         if (state.view.cx === undefined) { state.view.cx = 0; state.view.cy = 0; }
+        state.view.ox = w / 2;
+        state.view.oy = h / 2;
         draw();
     }
 
@@ -261,6 +269,8 @@
         const sel = state.selected.has(e.id);
         const color = sel ? '#8fd0ff' : colorOf(e);
         const lw = layerOf(e.layer).lineWeight || 1;
+        if (e.type === 'text') { drawText(e, color); return; }
+        if (e.type === 'dim') { drawDim(e, color); return; }
         let pls;
         try {
             pls = D.entityPolylines(e, 0.35) || [];
@@ -270,11 +280,6 @@
         for (const pl of pls) {
             const sp = pl.map(p => toScreen(p[0], p[1]));
             strokePoly(sp, color, sel ? lw + 1.2 : lw, sel ? [6, 4] : []);
-        }
-        if (e.type === 'dim') drawDim(e, color);
-        if (e.type === 'text') drawText(e, color);
-        if (sel && e.type !== 'dim' && e.type !== 'text' && e.type !== 'line' && e.type !== 'polyline' && e.type !== 'circle' && e.type !== 'arc' && e.type !== 'rect') {
-            ctx.strokeStyle = color;
         }
     }
 
@@ -289,6 +294,7 @@
         for (const e of list) drawEntity(e);
         drawPreview();
         drawCrosshair();
+        updateZoomLabel();
     }
 
     function drawCrosshair() {
@@ -394,7 +400,7 @@
             const sp = pl.map(p => toScreen(p[0], p[1]));
             strokePoly(sp, '#4aa3ff', 1, [6, 5]);
         }
-        const pts = previewPoints(obj);
+        const pts = polylines.length ? [] : previewPoints(obj);
         const seen = new Set();
         for (const p of pts) {
             const key = p[0].toFixed(4) + ',' + p[1].toFixed(4);
@@ -405,14 +411,6 @@
             ctx.arc(sp[0], sp[1], 4, 0, Math.PI * 2);
             ctx.fillStyle = '#4aa3ff';
             ctx.fill();
-        }
-        // текущий "резиновый" сегмент до курсора
-        const all = polylines.filter(pl => pl.length >= 1).map(pl => pl[pl.length - 1]).concat(pts);
-        if (all.length) {
-            const last = all[all.length - 1];
-            const sp = toScreen(last[0], last[1]);
-            const m = state.mouse;
-            strokePoly([sp, [m.sx, m.sy]], '#4aa3ff', 1, [4, 4]);
         }
         ctx.restore();
     }
@@ -427,31 +425,57 @@
             if (!isVisible(e)) continue;
             const pts = [];
             if (e.type === 'line') { pts.push(e.a, e.b, [(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2]); }
-            else if (e.type === 'polyline') { for (const p of e.points) pts.push(p); if (e.closed) pts.push(e.points[0]); }
-            else if (e.type === 'rect') { pts.push(e.a, e.b, [e.a[0], e.b[1]], [e.b[0], e.a[1]]); }
-            else if (e.type === 'circle' || e.type === 'arc') {
-                const n = e.type === 'circle' ? 4 : 2;
-                const start = e.type === 'arc' ? e.a1 : 0;
-                const span = e.type === 'arc' ? e.span : Math.PI * 2;
-                for (let i = 0; i <= n; i++) {
-                    const a = start + span * i / n;
-                    pts.push([e.c[0] + e.r * Math.cos(a), e.c[1] + e.r * Math.sin(a)]);
+            else if (e.type === 'polyline') {
+                for (let i = 0; i < e.points.length; i++) {
+                    pts.push(e.points[i]);
+                    if (i < e.points.length - 1) pts.push([(e.points[i][0] + e.points[i + 1][0]) / 2, (e.points[i][1] + e.points[i + 1][1]) / 2]);
                 }
-                if (e.type === 'circle') pts.push([e.c[0] + e.r, e.c[1]], [e.c[0] - e.r, e.c[1]], [e.c[0], e.c[1] + e.r], [e.c[0], e.c[1] - e.r]);
+                if (e.closed && e.points.length > 1) {
+                    pts.push(e.points[0]);
+                    pts.push([(e.points[0][0] + e.points[e.points.length - 1][0]) / 2, (e.points[0][1] + e.points[e.points.length - 1][1]) / 2]);
+                }
+            }
+            else if (e.type === 'rect') {
+                const a = e.a, b = e.b;
+                pts.push(a, b, [a[0], b[1]], [b[0], a[1]], [(a[0] + b[0]) / 2, a[1]], [(a[0] + b[0]) / 2, b[1]], [a[0], (a[1] + b[1]) / 2], [b[0], (a[1] + b[1]) / 2], [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+            }
+            else if (e.type === 'circle' || e.type === 'arc') {
+                pts.push(e.c);
+                if (e.type === 'circle') {
+                    pts.push([e.c[0] + e.r, e.c[1]], [e.c[0] - e.r, e.c[1]], [e.c[0], e.c[1] + e.r], [e.c[0], e.c[1] - e.r]);
+                } else {
+                    const span = e.span === undefined ? D.arcSpan(e.a1, e.a2, e.cw) : e.span;
+                    pts.push([e.c[0] + e.r * Math.cos(e.a1), e.c[1] + e.r * Math.sin(e.a1)]);
+                    pts.push([e.c[0] + e.r * Math.cos(e.a2), e.c[1] + e.r * Math.sin(e.a2)]);
+                    const mid = e.a1 + (e.cw ? -1 : 1) * span / 2;
+                    pts.push([e.c[0] + e.r * Math.cos(mid), e.c[1] + e.r * Math.sin(mid)]);
+                }
             } else if (e.type === 'text') { pts.push([e.x, e.y]); }
+            else if (e.type === 'dim') {
+                const g = D.dimGeometry(e);
+                pts.push(g.dim[0], g.dim[1], e.p1, e.p2, g.mid);
+            }
             for (const p of pts) {
                 const d = Math.hypot(p[0] - world.x, p[1] - world.y);
                 if (d < bd) { bd = d; best = { x: p[0], y: p[1] }; }
             }
         }
-        if (best) return best;
-        // привязка к осям (ортогональность) — по текущей команде
-        if (state.ortho && state.lastPoint) {
-            const dx = Math.abs(world.x - state.lastPoint.x), dy = Math.abs(world.y - state.lastPoint.y);
-            if (dx >= dy) return { x: world.x, y: state.lastPoint.y };
-            return { x: state.lastPoint.x, y: world.y };
-        }
-        return null;
+        return best;
+    }
+
+    function applyOrtho(p) {
+        const lp = state.lastPoint;
+        if (!lp) return p;
+        const dx = p.x - lp.x, dy = p.y - lp.y;
+        if (Math.abs(dx) >= Math.abs(dy)) return { x: p.x, y: lp.y };
+        return { x: lp.x, y: p.y };
+    }
+
+    function effectivePoint(rawWorld) {
+        const snap = computeSnap(rawWorld, null);
+        let p = snap || rawWorld;
+        if (state.ortho && state.lastPoint) p = applyOrtho(p);
+        return { p: p, snap: snap };
     }
 
     /* ---------- Выбор мышью ---------- */
@@ -582,6 +606,19 @@
         draw();
     }
 
+    function zoomBy(factor) {
+        zoomCenter(factor);
+        updateCoords();
+    }
+
+    function updateZoomLabel() {
+        const el = $('zoom-level');
+        if (el) {
+            const pct = state.view.scale * 100;
+            el.textContent = (pct >= 1000 ? Math.round(pct) : Math.round(pct * 10) / 10) + '%';
+        }
+    }
+
     /* ---------- Запуск команд ---------- */
 
     function parseCoordinate(text) {
@@ -621,6 +658,8 @@
         if (state.ctl) { state.ctl.stop(); state.ctl = null; }
         setRunning(true);
         state.cmdName = name;
+        state.lastPoint = null;
+        const beforeState = snapshot();
         const cmd = state.commands[name](state.doc, {
             objects: currentSelectionObjects(),
             doc: state.doc,
@@ -642,7 +681,7 @@
         function currentPromptSpec() {
             let text = '';
             if (cmd.prompts && cmd.prompts.length) {
-                const fn = cmd.prompts[promptIndex % cmd.prompts.length];
+                const fn = cmd.prompts[Math.min(promptIndex, cmd.prompts.length - 1)];
                 const v = typeof fn === 'function' ? fn(promptIndex, ctl) : fn;
                 if (typeof v === 'string') text = v;
                 else if (v && typeof v === 'object') return Object.assign({ kind: 'string' }, v, { text: v.text || '' });
@@ -700,11 +739,51 @@
 
         function makePreview(pr) {
             if (!pr || pr.kind !== 'point') return null;
-            if (name === 'LINE' && st.a) {
-                return function (w) { return [[st.a.x, st.a.y], [w.x, w.y]]; };
+            if (name === 'LINE') {
+                const lp = st.last || st.a;
+                if (!lp) return null;
+                return function (w) { return [[lp.x, lp.y], [w.x, w.y]]; };
             }
             if (name === 'PLINE') {
-                return null;
+                if (!st.pts || !st.pts.length) return null;
+                return function (w) {
+                    const out = st.pts.map(p => [p.x, p.y]);
+                    out.push([w.x, w.y]);
+                    return out;
+                };
+            }
+            if (name === 'ROTATE' && st.a) {
+                return function (w) {
+                    const ang = Math.atan2(w.y - st.a.y, w.x - st.a.x);
+                    const out = [];
+                    for (const o of currentSelectionObjects()) {
+                        const e = D.rotateEntity(o.enti, st.a, ang);
+                        for (const pl of D.entityPolylines(e, 0.5)) out.push(pl);
+                    }
+                    return out;
+                };
+            }
+            if (name === 'SCALE' && st.a) {
+                return function (w) {
+                    const k = Math.max(0.0001, D.dist(st.a, [w.x, w.y]));
+                    const out = [];
+                    for (const o of currentSelectionObjects()) {
+                        const e = D.scaleEntity(o.enti, st.a, k);
+                        for (const pl of D.entityPolylines(e, 0.5)) out.push(pl);
+                    }
+                    return out;
+                };
+            }
+            if (name === 'MIRROR' && st.a) {
+                return function (w) {
+                    if (D.dist(st.a, [w.x, w.y]) < 1e-9) return null;
+                    const out = [];
+                    for (const o of currentSelectionObjects()) {
+                        const e = D.mirrorEntity(o.enti, [st.a.x, st.a.y], [w.x, w.y]);
+                        for (const pl of D.entityPolylines(e, 0.5)) out.push(pl);
+                    }
+                    return out;
+                };
             }
             if (name === 'RECTANG' && st.a) {
                 return function (w) { return [[st.a.x, st.a.y], [w.x, st.a.y], [w.x, w.y], [st.a.x, w.y], [st.a.x, st.a.y]]; };
@@ -762,10 +841,15 @@
             return null;
         }
 
+        let finished = false;
         function finish() {
+            if (finished) return;
+            finished = true;
+            if (snapshot() !== beforeState) pushUndoState(beforeState);
             setRunning(false);
             state.ctl = null;
             state.preview = null;
+            state.lastPoint = null;
             promptText('Команда:');
             syncUI();
             refreshControls();
@@ -844,9 +928,15 @@
             state.ctl.processInput(val);
             return;
         }
-        if (!val.trim()) return;
-        startCommand(val);
-        // если команда открыла диалог-цепочку, пробрасываем остаток строки как первую точку не требуется
+        const trimmed = val.trim();
+        if (!trimmed) return;
+        // Масштаб из командной строки: «+», «++», «-», «--»
+        if (/^\++$/.test(trimmed)) { for (let i = 0; i < trimmed.length; i++) zoomBy(1.25); return; }
+        if (/^-+$/.test(trimmed)) { for (let i = 0; i < trimmed.length; i++) zoomBy(0.8); return; }
+        if (trimmed !== state.cmdHistory[state.cmdHistory.length - 1]) state.cmdHistory.push(trimmed);
+        if (state.cmdHistory.length > 60) state.cmdHistory.shift();
+        state.historyIndex = state.cmdHistory.length;
+        startCommand(trimmed);
     }
 
     /* ---------- События мыши ---------- */
@@ -857,8 +947,8 @@
         const r = canvas.getBoundingClientRect();
         const sx = ev.clientX - r.left, sy = ev.clientY - r.top;
         const w = toWorld(sx, sy);
-        const snap = computeSnap(w, null);
-        state.mouse = { sx: sx, sy: sy, w: snap || w, snap: snap };
+        const eff = effectivePoint(w);
+        state.mouse = { sx: sx, sy: sy, w: eff.p, snap: eff.snap };
         if (drag) {
             if (drag.mode === 'pan') {
                 state.view.ox += ev.clientX - drag.lastX;
@@ -869,6 +959,13 @@
             }
         }
         updateCoords();
+        draw();
+    });
+
+    canvas.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+
+    canvas.addEventListener('mouseleave', function () {
+        state.mouse = null;
         draw();
     });
 
@@ -883,12 +980,17 @@
         const sx = ev.clientX - r.left, sy = ev.clientY - r.top;
         const w = toWorld(sx, sy);
         const snap = computeSnap(w, null);
-        const p = snap || w;
+        const eff = effectivePoint(w);
+        const p = eff.p;
 
         if (ev.button === 2) {
             if (state.ctl && state.ctl.isActive && state.running) {
                 finishCommand();
-            } else { finishCommand(); }
+            } else if (state.selected.size) {
+                state.selected.clear();
+                syncSelectionUI();
+                draw();
+            }
             return;
         }
 
@@ -959,14 +1061,45 @@
     window.addEventListener('keydown', function (ev) {
         const tag = (ev.target && ev.target.tagName) || '';
         const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-        if (ev.ctrlKey && !ev.shiftKey && (ev.key === 'z' || ev.key === 'я')) { ev.preventDefault(); undo(); if (!isInput) return; }
-        if (ev.ctrlKey && ev.shiftKey && (ev.key === 'z' || ev.key === 'я')) { ev.preventDefault(); redo(); }
+        const cmdEl = $('cmd-input');
+        const inCmd = ev.target === cmdEl;
+
+        // Масштаб: + / − (клавиатура и цифровой блок), 0 — весь чертёж
+        const isPlus = ev.key === '+' || ev.code === 'NumpadAdd' || (ev.key === '=' && ev.shiftKey === false && !isInput);
+        const isMinus = ev.key === '-' || ev.code === 'NumpadSubtract';
+        if (!isInput) {
+            if (isPlus) { ev.preventDefault(); zoomBy(1.25); return; }
+            if (isMinus) { ev.preventDefault(); zoomBy(0.8); return; }
+            if (ev.key === '0') { ev.preventDefault(); zoomExtents(); return; }
+        } else if (inCmd && cmdEl.value === '') {
+            if (ev.key === '+') { ev.preventDefault(); zoomBy(1.25); return; }
+        }
+
+        if (ev.ctrlKey && !ev.shiftKey && (ev.key === 'z' || ev.key === 'я')) {
+            if (inCmd && cmdEl.value.trim() !== '') return;
+            ev.preventDefault(); undo(); return;
+        }
+        if (ev.ctrlKey && ev.shiftKey && (ev.key === 'z' || ev.key === 'я')) { ev.preventDefault(); redo(); return; }
+        if (ev.ctrlKey && (ev.key === 'a' || ev.key === 'ф')) {
+            if (inCmd && cmdEl.value.trim() !== '') return;
+            ev.preventDefault();
+            state.selected.clear();
+            for (const e of state.doc.entities) if (isVisible(e)) state.selected.add(e.id);
+            syncSelectionUI(); draw();
+            status('Выбрано объектов: ' + state.selected.size, 'ok');
+            return;
+        }
         if (ev.key === 'Escape') {
             if (state.ctl && state.ctl.isActive && state.running) finishCommand();
             else if (state.selected.size) { state.selected.clear(); syncSelectionUI(); draw(); }
+            return;
         }
         if ((ev.key === 'Delete' || ev.key === 'Backspace') && !isInput) {
             if (state.selected.size) { eraseSelected(); ev.preventDefault(); }
+            return;
+        }
+        if (ev.key === 'Delete' && inCmd && cmdEl.value === '' && state.selected.size && !(state.ctl && state.ctl.isActive)) {
+            eraseSelected(); ev.preventDefault(); return;
         }
         if (!isInput && ev.key === 'F8') { state.ortho = !state.ortho; updateToggles(); ev.preventDefault(); }
         if (!isInput && ev.key === 'F9') { state.snap = !state.snap; updateToggles(); ev.preventDefault(); }
@@ -1022,45 +1155,42 @@
 
     function syncLayers() {
         const box = $('layer-list');
-        const cur = box.querySelectorAll('.layer-row').length !== state.doc.layers.length;
-        if (cur) {
-            box.innerHTML = '';
-            for (const l of state.doc.layers) {
-                const row = document.createElement('div');
-                row.className = 'layer-row';
-                row.dataset.name = l.name;
-                row.innerHTML = '<button class="ly-vis" title="Видимость">●</button>' +
-                    '<button class="ly-lock" title="Блокировка">' + (l.locked ? '🔒' : '🔓') + '</button>' +
-                    '<span class="ly-color" style="background:' + l.color + '"></span>' +
-                    '<span class="ly-name"></span>' +
-                    '<span class="ly-count"></span>';
-                row.querySelector('.ly-name').textContent = l.name;
-                row.querySelector('.ly-vis').addEventListener('click', function (e) {
-                    e.stopPropagation();
-                    l.visible = !l.visible;
-                    syncLayers(); draw();
-                });
-                row.querySelector('.ly-lock').addEventListener('click', function (e) {
-                    e.stopPropagation();
-                    l.locked = !l.locked;
-                    syncLayers(); draw();
-                });
-                row.addEventListener('click', function () {
-                    if (l.locked) { status('Слой заблокирован', 'error'); return; }
-                    state.doc.currentLayer = l.name;
-                    syncLayers();
-                });
-                box.appendChild(row);
-            }
-        }
-        for (const row of box.querySelectorAll('.layer-row')) {
-            const l = layerOf(row.dataset.name);
-            row.classList.toggle('current', l.name === state.doc.currentLayer);
+        box.innerHTML = '';
+        for (const l of state.doc.layers) {
+            const row = document.createElement('div');
+            row.className = 'layer-row' + (l.name === state.doc.currentLayer ? ' current' : '');
+            row.dataset.name = l.name;
+            row.innerHTML = '<button class="ly-vis" title="Видимость">●</button>' +
+                '<button class="ly-lock" title="Блокировка">' + (l.locked ? '🔒' : '🔓') + '</button>' +
+                '<span class="ly-color" style="background:' + l.color + '"></span>' +
+                '<span class="ly-name"></span>' +
+                '<span class="ly-count"></span>';
+            row.querySelector('.ly-name').textContent = l.name;
             row.querySelector('.ly-vis').textContent = l.visible ? '●' : '○';
-            row.querySelector('.ly-vis').style.color = l.visible ? l.color : '#555';
-            row.querySelector('.ly-lock').textContent = l.locked ? '🔒' : '🔓';
+            row.querySelector('.ly-vis').style.color = l.visible ? l.color : '#666';
             const count = state.doc.entities.filter(e => e.layer === l.name).length;
             row.querySelector('.ly-count').textContent = count;
+            row.querySelector('.ly-vis').addEventListener('click', function (e) {
+                e.stopPropagation();
+                l.visible = !l.visible;
+                syncLayers(); draw();
+            });
+            row.querySelector('.ly-lock').addEventListener('click', function (e) {
+                e.stopPropagation();
+                l.locked = !l.locked;
+                if (l.locked) {
+                    for (const ent of state.doc.entities) if (ent.layer === l.name) state.selected.delete(ent.id);
+                    syncSelectionUI();
+                }
+                syncLayers(); draw();
+            });
+            row.addEventListener('click', function () {
+                if (l.locked) { status('Слой заблокирован', 'error'); return; }
+                state.doc.currentLayer = l.name;
+                syncLayers();
+                status('Текущий слой: ' + l.name);
+            });
+            box.appendChild(row);
         }
     }
 
@@ -1154,6 +1284,10 @@
         $('btn-redo').addEventListener('click', redo);
         $('btn-zoom').addEventListener('click', zoomExtents);
         $('btn-erase').addEventListener('click', eraseSelected);
+        const zi = $('zoom-in'), zo = $('zoom-out'), ze = $('sb-zoom-extents');
+        if (zi) zi.addEventListener('click', function () { zoomBy(1.25); });
+        if (zo) zo.addEventListener('click', function () { zoomBy(0.8); });
+        if (ze) ze.addEventListener('click', function () { zoomExtents(); });
         $('btn-new').addEventListener('click', function () {
             if (!confirm('Создать новый пустой чертёж? Несохранённые изменения будут потеряны.')) return;
             pushUndo();
@@ -1171,9 +1305,33 @@
             submitCommandLine();
         });
         $('cmd-input').addEventListener('keydown', function (ev) {
+            const inp = ev.target;
             if (ev.key === 'Enter') {
                 ev.preventDefault();
                 submitCommandLine();
+                return;
+            }
+            if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
+                if (state.ctl && state.ctl.isActive && state.running) return;
+                const hist = state.cmdHistory;
+                if (!hist.length) return;
+                ev.preventDefault();
+                if (ev.key === 'ArrowUp') {
+                    state.historyIndex = state.historyIndex <= 0 ? hist.length - 1 : state.historyIndex - 1;
+                } else {
+                    state.historyIndex = state.historyIndex >= hist.length - 1 ? hist.length : state.historyIndex + 1;
+                }
+                inp.value = state.historyIndex >= 0 && state.historyIndex < hist.length ? hist[state.historyIndex] : '';
+                return;
+            }
+            if (ev.key === 'Escape' && inp.value !== '') {
+                ev.preventDefault();
+                inp.value = '';
+                state.historyIndex = state.cmdHistory.length;
+                return;
+            }
+            if ((ev.ctrlKey && (ev.key === 'z' || ev.key === 'я')) && inp.value.trim() !== '') {
+                return;
             }
         });
         $('units').addEventListener('change', function () {
